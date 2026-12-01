@@ -285,6 +285,7 @@ function show(type, icon, title, big, msg, speech) {
   $('big').textContent = big || '';
   $('big').hidden = !big;
   $('msg').textContent = msg || '';
+  $('msg').hidden = !msg; // 説明文が無いときは余白も出さない
   $('history').hidden = true;
   speak(speech);
 }
@@ -352,7 +353,7 @@ function showHome() {
   } else if (!w) {
     show('info', '🪪', '①自分のタグにタッチ', '', '自分の NFC タグをスキャンしてください。');
   } else {
-    show('ok', 'CONTAINER', '②コンテナのタグにタッチ', w, 'コンテナの NFC タグをスキャンすると記録されます。');
+    show('ok', 'CONTAINER', '②コンテナのタグにタッチ', w, '');
   }
 }
 
@@ -487,7 +488,7 @@ function showReady(speech) {
   if (lookupOn()) {
     show('lookup', '🔍', '検索モード', '', '調べたいコンテナの NFC シールをかざすと、誰が収穫したかを表示します。（記録はされません）', speech || '');
   } else if (w) {
-    show('ok', 'CONTAINER', '②コンテナのタグにタッチ', w, 'コンテナの NFC タグをスキャンしてください。', speech || '');
+    show('ok', 'CONTAINER', '②コンテナのタグにタッチ', w, '', speech || '');
   } else {
     show('info', '🪪', '①自分のタグにタッチ', '', '自分の NFC タグをスキャンしてください。', speech || '');
   }

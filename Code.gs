@@ -250,8 +250,38 @@ function data_(p) {
   return jsonOut_(p, {
     date: date,
     updated: Utilities.formatDate(new Date(), TZ, 'yyyy/MM/dd HH:mm:ss'),
-    rows: out // [時刻, 作業者, コンテナID, 端末, 品目]
+    rows: out, // [時刻, 作業者, コンテナID, 端末, 品目]
+    notes: notesForDay_(date, startMs) // [収穫時刻, 収穫者, コンテナID, 品目, 注意項目, 記録時刻, 確認端末]
   });
+}
+
+// その日に収穫した分の注意（「注意」シート）。注意は収穫より後に記録されるので、
+// 下（新しい行）から読んで、記録日時がその日より前になったら読むのをやめる
+function notesForDay_(date, startMs) {
+  const ss = SPREADSHEET_ID
+    ? SpreadsheetApp.openById(SPREADSHEET_ID)
+    : SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(NOTE_SHEET_NAME);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const asText = function (v, fmt) {
+    return v instanceof Date ? Utilities.formatDate(v, TZ, fmt) : String(v || '').trim();
+  };
+  const out = [];
+  eachRowFromBottom_(sh, NOTE_HEADERS.length, function (r) {
+    if (r[0] instanceof Date && r[0].getTime() < startMs) return false;
+    if (asText(r[3], 'yyyy-MM-dd') !== date) return;
+    out.push([
+      asText(r[4], 'HH:mm'),
+      String(r[2]),
+      pad_(r[1], 4),
+      String(r[5] || ''),
+      String(r[6] || ''),
+      r[0] instanceof Date ? Utilities.formatDate(r[0], TZ, 'MM/dd HH:mm') : '',
+      r[7] ? pad_(r[7], 2) : ''
+    ]);
+  });
+  out.sort(function (a, b) { return a[5] < b[5] ? 1 : a[5] > b[5] ? -1 : 0; }); // 新しく記録した順
+  return out;
 }
 
 // ---------------------------------------------------------------

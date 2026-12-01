@@ -81,6 +81,11 @@
   tr.clickable { cursor: pointer; }
   tr.selected td { background: var(--hover); font-weight: 700; }
   .note { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.6; }
+  .warn-num { color: var(--ng); font-weight: 700; }
+  .item-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .item-chip { border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; background: var(--bg); }
+  .item-chip b { color: var(--ng); margin-left: 6px; font-variant-numeric: tabular-nums; }
+  td.wrap { white-space: normal; min-width: 180px; }
   .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
   .tile .label { font-size: 13px; color: var(--text-2); }
   .tile .value { font-size: 32px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
@@ -132,7 +137,7 @@
       <table>
         <thead><tr>
           <th>プロジェクト</th><th class="num">ケース</th><th class="num">平均タイム</th>
-          <th class="num">人数</th><th>最初</th><th>最後</th>
+          <th class="num">人数</th><th class="num">注意</th><th>最初</th><th>最後</th>
         </tr></thead>
         <tbody id="projBody"></tbody>
       </table>
@@ -171,7 +176,7 @@
         <table>
           <thead><tr>
             <th>順位</th><th>作業者</th><th class="num">ケース</th><th class="bar-cell"></th>
-            <th class="num">平均タイム</th><th>最初</th><th>最後</th><th class="num">ケース/時</th>
+            <th class="num">平均タイム</th><th class="num">注意</th><th>最初</th><th>最後</th><th class="num">ケース/時</th>
           </tr></thead>
           <tbody id="rankBody"></tbody>
         </table>
@@ -186,6 +191,26 @@
         </table>
       </div>
     </div>
+  </section>
+
+  <section class="panel" style="margin-bottom:16px">
+    <h2>⚠️ 注意（検索モードで記録した分）</h2>
+    <div class="item-chips" id="itemChips"></div>
+    <section class="grid2" style="margin-bottom:0">
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>作業者</th><th class="num">注意</th><th class="num">収穫</th><th>内訳</th></tr></thead>
+          <tbody id="noteWorkerBody"></tbody>
+        </table>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>記録</th><th>収穫</th><th>作業者</th><th>コンテナ</th><th>注意項目</th></tr></thead>
+          <tbody id="noteListBody"></tbody>
+        </table>
+      </div>
+    </section>
+    <div class="note">この日に収穫した分の注意です（記録したのが翌日以降でも、収穫した日に入ります）。上で選んだプロジェクトの分だけを表示します。</div>
   </section>
 
   <section class="panel" style="margin-bottom:16px">
@@ -329,6 +354,23 @@ function toRecords(rows) {
   });
 }
 
+// 注意を、収穫したときのプロジェクト付きの形にする
+function toNotes(notes) {
+  const split = toSec(NOON_SPLIT + ':00');
+  return (notes || []).map((n) => {
+    const ht = n[0] || '00:00';
+    const crop = n[3] || '品目なし';
+    const half = toSec((ht + ':00').slice(0, 8)) < split ? 'AM' : 'PM';
+    return { ht, w: n[1], c: n[2], crop, item: n[4], at: n[5], d: n[6], project: crop + ' ' + half };
+  });
+}
+
+function countBy(list, keyFn) {
+  const m = new Map();
+  list.forEach((x) => { const k = keyFn(x); m.set(k, (m.get(k) || 0) + 1); });
+  return m;
+}
+
 function projectLabel(key) {
   if (key === ALL) return '全体';
   const i = key.lastIndexOf(' ');
@@ -363,6 +405,7 @@ function avgOf(list) {
 function render(data) {
   lastData = data;
   const all = toRecords(data.rows); // data.rows = [時刻, 作業者, コンテナ, 端末, 品目]
+  const allNotes = toNotes(data.notes);
   const isToday = data.date === todayStr();
 
   // ---- プロジェクト一覧 ----
@@ -382,21 +425,25 @@ function render(data) {
 
   const projRow = (key, recs) => {
     const workers = new Set(recs.map((r) => r.w));
+    const nNotes = key === ALL ? allNotes.length : allNotes.filter((n) => n.project === key).length;
     const gaps = [].concat(...intervalsByWorker(recs).values());
     const times = recs.map((r) => r.t).sort();
     return '<tr class="clickable' + (key === selected ? ' selected' : '') + '" data-p="' + esc(key) + '">' +
       '<td>' + esc(projectLabel(key)) + '</td><td class="num"><b>' + recs.length + '</b></td>' +
       '<td class="num">' + fmtDur(avgOf(gaps)) + '</td><td class="num">' + workers.size + '</td>' +
+      '<td class="num">' + (nNotes ? '<span class="warn-num">' + nNotes + '</span>' : '0') + '</td>' +
       '<td>' + (times.length ? times[0].slice(0, 5) : '-') + '</td>' +
       '<td>' + (times.length ? times[times.length - 1].slice(0, 5) : '-') + '</td></tr>';
   };
   $('projBody').innerHTML = projects.length
     ? projects.map((p) => projRow(p.key, p.recs)).join('') + projRow(ALL, all)
-    : '<tr><td colspan="6" class="empty">この日の記録はまだありません</td></tr>';
+    : '<tr><td colspan="7" class="empty">この日の記録はまだありません</td></tr>';
   $('gapNote').textContent = BREAK_GAP_MINUTES + '分より長い間隔は休憩とみなして除いています。';
 
   // ---- ここから下は選んだプロジェクトの分だけ ----
   const recs = selected === ALL ? all : byProject.get(selected).recs;
+  const notes = selected === ALL ? allNotes : allNotes.filter((n) => n.project === selected);
+  const notesByWorker = countBy(notes, (n) => n.w);
   $('viewLabel').textContent = projectLabel(selected);
 
   const byWorker = new Map();
@@ -445,8 +492,9 @@ function render(data) {
     return '<tr><td>' + (i + 1) + '</td><td>' + esc(o.name) + '</td><td class="num"><b>' + o.count + '</b></td>' +
       '<td class="bar-cell"><div class="mini-bar" style="width:' + (o.count / max * 100) + '%"></div></td>' +
       '<td class="num"><b>' + fmtDur(avgOf(gapsByWorker.get(o.name))) + '</b></td>' +
+      '<td class="num">' + (notesByWorker.get(o.name) ? '<span class="warn-num">' + notesByWorker.get(o.name) + '</span>' : '0') + '</td>' +
       '<td>' + o.first.slice(0, 5) + '</td><td>' + o.last.slice(0, 5) + '</td><td class="num">' + perHour + '</td></tr>';
-  }).join('') : '<tr><td colspan="8" class="empty">この日の記録はまだありません</td></tr>';
+  }).join('') : '<tr><td colspan="9" class="empty">この日の記録はまだありません</td></tr>';
 
   // ---- 最新の記録 ----
   const newCount = lastRowCount >= 0 ? Math.max(0, recs.length - lastRowCount) : 0;
@@ -456,6 +504,24 @@ function render(data) {
     '<tr' + (i < newCount ? ' class="new"' : '') + '><td>' + r.t + '</td><td>' + esc(r.w) +
     '</td><td>' + esc(r.c) + '</td><td>' + esc(r.crop) + '</td><td>端末' + esc(r.d) + '</td></tr>'
   ).join('') : '<tr><td colspan="5" class="empty">記録なし</td></tr>';
+
+  // ---- 注意 ----
+  const byItem = [...countBy(notes, (n) => n.item).entries()].sort((a, b) => b[1] - a[1]);
+  $('itemChips').innerHTML = byItem.length
+    ? byItem.map(([item, n]) => '<span class="item-chip">' + esc(item) + '<b>' + n + '</b></span>').join('')
+    : '<span class="state">注意の記録はありません</span>';
+  const harvestByWorker = countBy(recs, (r) => r.w);
+  const noteWorkers = [...notesByWorker.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ja'));
+  $('noteWorkerBody').innerHTML = noteWorkers.length ? noteWorkers.map(([w, n]) => {
+    const detail = [...countBy(notes.filter((x) => x.w === w), (x) => x.item).entries()]
+      .sort((a, b) => b[1] - a[1]).map(([item, k]) => esc(item) + (k > 1 ? '×' + k : '')).join('、');
+    return '<tr><td>' + esc(w) + '</td><td class="num"><span class="warn-num">' + n + '</span></td>' +
+      '<td class="num">' + (harvestByWorker.get(w) || 0) + '</td><td class="wrap">' + detail + '</td></tr>';
+  }).join('') : '<tr><td colspan="4" class="empty">注意の記録はありません</td></tr>';
+  $('noteListBody').innerHTML = notes.length ? notes.slice(0, 100).map((n) =>
+    '<tr><td>' + esc(n.at) + '</td><td>' + esc(n.ht) + '</td><td>' + esc(n.w) + '</td><td>' + esc(n.c) +
+    '</td><td class="wrap">' + esc(n.item) + '</td></tr>'
+  ).join('') : '<tr><td colspan="5" class="empty">注意の記録はありません</td></tr>';
 
   // ---- 端末別 ----
   const devices = [...byDevice.entries()].sort((a, b) => a[0].localeCompare(b[0]));

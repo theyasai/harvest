@@ -116,6 +116,14 @@
   }
   .card.lookup { border-color: var(--lookup); }
   .history { margin: 16px 0 0; padding: 0; list-style: none; font-size: 16px; color: var(--sub); line-height: 1.8; }
+  /* 検索モードの注意項目 */
+  .note-panel { margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--line); }
+  .note-title { font-size: 15px; font-weight: 700; color: var(--sub); margin-bottom: 10px; }
+  .note-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .note-grid button { font-size: 16px; padding: 14px 6px; line-height: 1.3; }
+  .note-grid button.on { background: var(--lookup); color: #fff; border-color: var(--lookup); }
+  .note-send { margin-top: 12px; background: var(--lookup); color: #fff; border-color: var(--lookup); }
+  .note-send:disabled { opacity: .45; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -128,7 +136,7 @@
   </div>
 
   <!-- 検索モード中の表示 -->
-  <div class="lookup-banner" id="lookupBanner" hidden>🔍 検索モード（記録されません）</div>
+  <div class="lookup-banner" id="lookupBanner" hidden>🔍 検索モード</div>
 
   <!-- メイン表示（状況に応じて中身が変わる） -->
   <div class="card" id="card">
@@ -139,6 +147,12 @@
     <div class="big" id="big"></div>
     <p class="msg" id="msg"></p>
     <ul class="history" id="history" hidden></ul>
+    <!-- 検索モード：注意項目を選んで記録する -->
+    <div class="note-panel" id="notePanel" hidden>
+      <div class="note-title">注意項目（いくつでも選べます）</div>
+      <div class="note-grid" id="noteGrid"></div>
+      <button type="button" class="note-send" id="noteSend" disabled>📝 注意を記録する</button>
+    </div>
     <button type="button" class="say" id="sayBtn" hidden>🔊 読み上げ</button>
   </div>
 
@@ -212,6 +226,14 @@ const KEY_CROP = 'harvest_crop';
 // 品目リスト。ここを書き換えると、スマホの品目ボタンが変わる
 // （ダッシュボードは記録に入っている品目をそのまま集計するので、変更不要）
 const CROPS = ['ちんげん菜', 'ほうれん草（つくっぱ）', 'ほうれん草（切りっぱ）', 'ほうれん草（流し）', '長ネギ'];
+
+// 検索モードで選べる注意項目。品目の名前の「始まり」で決まる
+// （「ほうれん草（つくっぱ）」「ほうれん草（流し）」などは全部「ほうれん草」の項目）
+// 項目を増やすときは、ここに書き足すだけでよい。長ネギなど、ここに無い品目は注意項目を出さない
+const NOTE_ITEMS = {
+  'ちんげん菜': ['入れ方が汚い', '黄っぱ、まだら', 'くさり', 'ふちどり', '白点、鳥の目'],
+  'ほうれん草': ['ボキボキ', '下葉の処理があまい', '虫食い、ボコボコ', 'まだら、白はんてん', '茶っ葉']
+};
 
 // localStorage（スマホの中にデータを保存する仕組み）を安全に使うための関数
 function load(key) {
@@ -288,6 +310,7 @@ function show(type, icon, title, big, msg, speech) {
   $('msg').textContent = msg || '';
   $('msg').hidden = !msg; // 説明文が無いときは余白も出さない
   $('history').hidden = true;
+  $('notePanel').hidden = true;
   speak(speech);
 }
 
@@ -670,7 +693,7 @@ async function lookupContainer(value) {
     return;
   }
   const dayLabel = (d) => d === res.today ? '今日' : d.slice(5).replace('-', '/');
-  const [d, t, worker, dev] = res.rows[0];
+  const [d, t, worker, dev, rowCrop] = res.rows[0];
   const [hh, mm] = t.split(':').map(Number);
   show('lookup', '🔍', 'No.' + container + ' を収穫した人', worker,
     dayLabel(d) + ' ' + t + ' ／ 端末' + dev,
@@ -688,7 +711,76 @@ async function lookupContainer(value) {
     });
     $('history').hidden = false;
   }
+  // 品目が記録に無い古いデータは、この端末で選んでいる品目で代わりに判断する
+  showNotePanel({ container, worker, date: d, time: t, crop: rowCrop || getCrop() || '' });
 }
+
+// ================================================================
+// 検索モード：注意項目を選んで記録する
+// ================================================================
+let noteTarget = null;
+
+function noteItemsFor(crop) {
+  const k = Object.keys(NOTE_ITEMS).find((name) => crop.startsWith(name));
+  return k ? NOTE_ITEMS[k] : [];
+}
+
+function showNotePanel(target) {
+  const items = noteItemsFor(target.crop);
+  noteTarget = target;
+  $('noteGrid').innerHTML = '';
+  $('noteSend').disabled = true;
+  $('noteSend').textContent = '📝 注意を記録する';
+  if (!items.length) { $('notePanel').hidden = true; return; }
+  items.forEach((item) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.item = item;
+    // ボタンの中の改行位置（記録される文字は元のまま）
+    b.textContent = item.replace('、', '、\n').replace('処理が', '処理が\n');
+    b.style.whiteSpace = 'pre-line';
+    b.onclick = () => {
+      b.classList.toggle('on');
+      $('noteSend').disabled = !$('noteGrid').querySelector('.on');
+    };
+    $('noteGrid').appendChild(b);
+  });
+  $('notePanel').hidden = false;
+}
+
+$('noteSend').onclick = async () => {
+  const t = noteTarget;
+  const picked = [...$('noteGrid').querySelectorAll('.on')].map((b) => b.dataset.item);
+  if (!t || !picked.length) return;
+  $('noteSend').disabled = true;
+  $('noteSend').textContent = '送信中…';
+  const params = {
+    action: 'note', container: t.container, worker: t.worker, hd: t.date, ht: t.time, crop: t.crop,
+    items: picked.join('|'), device: getDevice() || '', key: getKey() || '',
+    rid: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
+  };
+  let res;
+  try {
+    res = await jsonp(GAS_URL + '?' + new URLSearchParams(params).toString());
+  } catch (e) {
+    $('noteSend').disabled = false;
+    $('noteSend').textContent = '📶 送れませんでした。もう一度押す';
+    speak('送れませんでした');
+    return;
+  }
+  if (res.error === 'key') {
+    show('ng', '🔑', '合言葉が違います', '', '設定用リンクを開き直してください。', '合言葉が違います');
+    return;
+  }
+  if (res.status !== 'ok' && res.status !== 'dup') {
+    $('noteSend').disabled = false;
+    $('noteSend').textContent = '❌ 記録できませんでした。もう一度押す';
+    return;
+  }
+  show('lookup', '📝', '注意を記録しました', t.worker + 'さん',
+    'No.' + t.container + ' ／ ' + t.crop + '\n' + picked.map((x) => '・' + x).join('\n'),
+    t.worker + 'さんに注意を記録しました');
+};
 
 // ================================================================
 // 共通：タグや URL の内容に応じて処理する

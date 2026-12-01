@@ -47,6 +47,8 @@ function doGet(e) {
   }
   if (p.action === 'data' && !keyOk) return jsonOut_(p, { error: 'key' });
   if (p.action === 'data') return data_(p);
+  if (p.action === 'note' && !keyOk) return jsonOut_(p, { error: 'key' });
+  if (p.action === 'note') return jsonOut_(p, note_(p));
   if (p.action === 'lookup' && !keyOk) return jsonOut_(p, { error: 'key' });
   if (p.action === 'lookup') return lookup_(p);
   return ContentService.createTextOutput('harvest GAS OK');
@@ -279,6 +281,69 @@ function lookup_(p) {
       return [dayStr_(d), Utilities.formatDate(d, TZ, 'HH:mm'), h[1], h[2], h[3]];
     })
   });
+}
+
+// ---------------------------------------------------------------
+// 注意の記録（検索モードで注意項目を選んだとき）
+// 「注意」シートに、選んだ項目1つにつき1行で残す（あとで人ごと・項目ごとに数えやすいように）
+// ---------------------------------------------------------------
+const NOTE_SHEET_NAME = '注意';
+const NOTE_HEADERS = ['記録日時', 'コンテナID', '収穫者', '収穫日', '収穫時刻', '品目', '注意項目', '確認端末', '記録ID'];
+
+function getNoteSheet_() {
+  const ss = SPREADSHEET_ID
+    ? SpreadsheetApp.openById(SPREADSHEET_ID)
+    : SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(NOTE_SHEET_NAME);
+  if (!sh) {
+    sh = ss.insertSheet(NOTE_SHEET_NAME);
+    sh.appendRow(NOTE_HEADERS);
+    sh.setFrozenRows(1);
+    sh.getRange('A:A').setNumberFormat('yyyy/mm/dd hh:mm:ss');
+    sh.getRange('B:E').setNumberFormat('@');
+    sh.getRange('H:H').setNumberFormat('@');
+  }
+  return sh;
+}
+
+function note_(p) {
+  const container = String(p.container || '').trim();
+  const worker = String(p.worker || '').trim().slice(0, 30);
+  const hd = String(p.hd || '').trim();
+  const ht = String(p.ht || '').trim();
+  const crop = String(p.crop || '').trim().slice(0, 20);
+  const device = String(p.device || '').trim().slice(0, 2);
+  const rid = String(p.rid || '').trim().slice(0, 40);
+  const items = String(p.items || '').split('|')
+    .map(function (x) { return x.trim().slice(0, 30); })
+    .filter(function (x) { return x; })
+    .slice(0, 10);
+  if (!/^\d{4}$/.test(container) || !worker || !items.length) return { status: 'ng' };
+
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(20000);
+  } catch (err) {
+    return { status: 'ng' };
+  }
+  try {
+    const sh = getNoteSheet_();
+    // 同じ記録ID（電波が悪くて2回届いたなど）はもう一度書かない
+    const last = sh.getLastRow();
+    if (rid && last >= 2) {
+      const n = Math.min(200, last - 1);
+      const ids = sh.getRange(last - n + 1, 9, n, 1).getValues();
+      for (let i = 0; i < ids.length; i++) if (ids[i][0] === rid) return { status: 'dup' };
+    }
+    const now = new Date();
+    const rows = items.map(function (item) {
+      return [now, "'" + container, worker, "'" + hd, "'" + ht, crop, item, device ? "'" + device : '', rid];
+    });
+    sh.getRange(last + 1, 1, rows.length, NOTE_HEADERS.length).setValues(rows);
+    return { status: 'ok', count: rows.length };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function jsonOut_(p, obj) {

@@ -39,15 +39,12 @@
   }
   .wrap { max-width: 520px; margin: 0 auto; }
   .topbar {
-    display: flex; align-items: center; gap: 6px;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
     font-size: 15px; color: var(--sub); margin-bottom: 12px;
   }
-  /* 「収穫記録」は折り返さない。品目が長いときは品目の方を「…」で省略する */
-  #modeLabel { white-space: nowrap; flex-shrink: 0; margin-right: auto; }
+  /* 品目は全部表示する（画面がよほど狭いときだけ「…」で省略） */
   #cropBadge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   #deviceBadge { flex-shrink: 0; }
-  /* 画面が狭いスマホでは「収穫記録」の文字を隠して、品目を全部見せる */
-  @media (max-width: 359px) { #modeLabel { display: none; } #cropBadge { margin-left: auto; } }
   .badge {
     background: var(--card); border: 1px solid var(--line);
     border-radius: 999px; padding: 4px 12px; font-weight: 600; white-space: nowrap;
@@ -121,7 +118,6 @@
 <div class="wrap">
 
   <div class="topbar">
-    <span id="modeLabel">収穫記録</span>
     <span class="badge" id="cropBadge">品目 --</span>
     <span class="badge" id="deviceBadge">端末 --</span>
   </div>

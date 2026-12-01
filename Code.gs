@@ -29,7 +29,10 @@ const DOUBLE_TOUCH_SECONDS = 60;
 const RECENT_ROWS = 5000;
 // ================================================================
 
-const HEADERS = ['日時', '作業者', 'コンテナID', '端末', '受信日時', '記録ID'];
+// 列：A 日時 / B 作業者 / C コンテナID / D 端末 / E 品目 / F 受信日時 / G 記録ID
+const HEADERS = ['日時', '作業者', 'コンテナID', '端末', '品目', '受信日時', '記録ID'];
+const COL_CROP = 4; // 品目の列（0から数えて）
+const COL_RID = 6;  // 記録IDの列（0から数えて）
 
 function doGet(e) {
   const p = (e && e.parameter) || {};
@@ -62,10 +65,14 @@ function getSheet_() {
     sh.appendRow(HEADERS);
     sh.setFrozenRows(1);
     sh.getRange('A:A').setNumberFormat('yyyy/mm/dd hh:mm:ss');
-    sh.getRange('E:E').setNumberFormat('yyyy/mm/dd hh:mm:ss');
+    sh.getRange('F:F').setNumberFormat('yyyy/mm/dd hh:mm:ss');
     sh.getRange('C:D').setNumberFormat('@'); // 0001 の先頭の0が消えないように文字列扱い
+  } else if (String(sh.getRange(1, 5).getValue()) !== '品目') {
+    // 品目の列が無い古いシート（E列が受信日時）なら、D列の後ろに品目の列を入れる
+    sh.insertColumnAfter(4);
+    sh.getRange(1, 5).setValue('品目');
   }
-  // 使わない列（G列以降）を削除して、スプレッドシートの容量（1000万マス）を節約する
+  // 使わない列（H列以降）を削除して、スプレッドシートの容量（1000万マス）を節約する
   const maxCols = sh.getMaxColumns();
   if (maxCols > HEADERS.length) sh.deleteColumns(HEADERS.length + 1, maxCols - HEADERS.length);
   return sh;
@@ -107,6 +114,7 @@ function record_(p) {
   const worker = String(p.worker || '').trim().slice(0, 30);
   const containerRaw = String(p.container || '').trim();
   const deviceRaw = String(p.device || '').trim();
+  const crop = String(p.crop || '').trim().slice(0, 20);
   const rid = String(p.rid || '').trim().slice(0, 40);
 
   if (!worker || !/^\d{1,4}$/.test(containerRaw) || !/^\d{1,2}$/.test(deviceRaw)) {
@@ -138,7 +146,7 @@ function record_(p) {
     for (let i = rows.length - 1; i >= 0; i--) {
       const r = rows[i];
       // 同じ記録ID（画面の再読み込みや再送信など）
-      if (rid && r[5] === rid) { status = 'dup'; break; }
+      if (rid && r[COL_RID] === rid) { status = 'dup'; break; }
       // 同じコンテナを短時間に再タッチ
       if (r[0] instanceof Date && pad_(r[2], 4) === container &&
           Math.abs(touched.getTime() - r[0].getTime()) < DOUBLE_TOUCH_SECONDS * 1000) {
@@ -149,8 +157,8 @@ function record_(p) {
 
     if (status === 'ok') {
       // 先頭に ' を付けると 0001 が数値の 1 にならず文字列のまま保存される
-      sh.appendRow([touched, worker, "'" + container, "'" + device, now, rid]);
-      rows.push([touched, worker, container, device, now, rid]);
+      sh.appendRow([touched, worker, "'" + container, "'" + device, crop, now, rid]);
+      rows.push([touched, worker, container, device, crop, now, rid]);
     }
 
     // この作業者の本日の件数
@@ -165,7 +173,7 @@ function record_(p) {
         big: 'No.' + container, detail: worker + ' さん ／ 本日 ' + count + ' ケース',
         speech: '記録済みです', count: count };
     }
-    return { status: 'ok', title: '記録しました', sub: timeStr + ' ／ 端末' + device,
+    return { status: 'ok', title: '記録しました', sub: timeStr + ' ／ 端末' + device + (crop ? ' ／ ' + crop : ''),
       big: 'No.' + container, detail: worker + ' さん ／ 本日 ' + count + ' ケース目',
       speech: worker + 'さん、' + count + 'ケース目', count: count };
   } finally {
@@ -222,7 +230,7 @@ function data_(p) {
   const stopMs = startMs - 24 * 3600 * 1000;
   const sh = getSheet_();
   const out = [];
-  eachRowFromBottom_(sh, 4, function (r) {
+  eachRowFromBottom_(sh, 5, function (r) {
     if (!(r[0] instanceof Date)) return;
     const ms = r[0].getTime();
     if (ms < stopMs) return false;
@@ -231,7 +239,8 @@ function data_(p) {
       Utilities.formatDate(r[0], TZ, 'HH:mm:ss'),
       String(r[1]),
       pad_(r[2], 4),
-      pad_(r[3], 2)
+      pad_(r[3], 2),
+      String(r[COL_CROP] || '')
     ]);
   });
   out.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
@@ -239,7 +248,7 @@ function data_(p) {
   return jsonOut_(p, {
     date: date,
     updated: Utilities.formatDate(new Date(), TZ, 'yyyy/MM/dd HH:mm:ss'),
-    rows: out // [時刻, 作業者, コンテナID, 端末]
+    rows: out // [時刻, 作業者, コンテナID, 端末, 品目]
   });
 }
 
@@ -253,9 +262,9 @@ function lookup_(p) {
   const limit = Math.min(Number(p.limit) || 20, 100);
   const sh = getSheet_();
   const hits = [];
-  eachRowFromBottom_(sh, 4, function (r) {
+  eachRowFromBottom_(sh, 5, function (r) {
     if (r[0] instanceof Date && pad_(r[2], 4) === container) {
-      hits.push([r[0].getTime(), String(r[1]), pad_(r[3], 2)]);
+      hits.push([r[0].getTime(), String(r[1]), pad_(r[3], 2), String(r[COL_CROP] || '')]);
       if (hits.length >= limit) return false;
     }
   });
@@ -264,10 +273,10 @@ function lookup_(p) {
   return jsonOut_(p, {
     container: container,
     today: dayStr_(new Date()),
-    // [日付, 時刻, 作業者, 端末]
+    // [日付, 時刻, 作業者, 端末, 品目]
     rows: hits.map(function (h) {
       const d = new Date(h[0]);
-      return [dayStr_(d), Utilities.formatDate(d, TZ, 'HH:mm'), h[1], h[2]];
+      return [dayStr_(d), Utilities.formatDate(d, TZ, 'HH:mm'), h[1], h[2], h[3]];
     })
   });
 }

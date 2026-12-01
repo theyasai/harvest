@@ -67,7 +67,20 @@
   .state { font-size: 13px; color: var(--muted); }
   .state.err { color: var(--ng); }
 
-  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 16px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .chip {
+    font: inherit; font-size: 14px; color: var(--text); background: var(--surface);
+    border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; cursor: pointer;
+  }
+  .chip small { color: var(--text-2); margin-left: 6px; font-variant-numeric: tabular-nums; }
+  .chip.active { background: var(--series-1); border-color: var(--series-1); color: #fff; }
+  .chip.active small { color: rgba(255,255,255,.85); }
+  .viewing { font-size: 14px; color: var(--text-2); margin: 0 0 10px; }
+  .viewing b { color: var(--text); }
+  tr.clickable { cursor: pointer; }
+  tr.selected td { background: var(--hover); font-weight: 700; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.6; }
   .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
   .tile .label { font-size: 13px; color: var(--text-2); }
   .tile .value { font-size: 32px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
@@ -112,9 +125,30 @@
     </div>
   </header>
 
+  <section class="panel" style="margin-bottom:16px">
+    <h2>プロジェクト（品目 × 午前／午後）</h2>
+    <div class="chips" id="projChips"></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>プロジェクト</th><th class="num">ケース</th><th class="num">平均タイム</th>
+          <th class="num">人数</th><th>最初</th><th>最後</th>
+        </tr></thead>
+        <tbody id="projBody"></tbody>
+      </table>
+    </div>
+    <div class="note">
+      午前＝7:00〜12:30、午後＝13:30〜。12:30〜13:30 の記録は 13:00 より前なら午前、後なら午後に入れています。<br>
+      平均タイム＝同じ人が続けてコンテナにタッチした間隔の平均（1ケースあたり）。<span id="gapNote"></span>
+    </div>
+  </section>
+
+  <p class="viewing">表示中：<b id="viewLabel">全体</b>（下の数字・グラフ・表はすべてこのプロジェクトの分）</p>
+
   <section class="tiles">
     <div class="tile"><div class="label">合計ケース数</div><div class="value" id="kTotal">-</div></div>
     <div class="tile"><div class="label">作業者数</div><div class="value" id="kWorkers">-</div></div>
+    <div class="tile"><div class="label">平均タイム（全員）</div><div class="value" id="kAvg">-</div></div>
     <div class="tile"><div class="label">直近1時間</div><div class="value" id="kHour">-</div></div>
     <div class="tile"><div class="label">最終記録</div><div class="value" id="kLast">-</div></div>
   </section>
@@ -137,7 +171,7 @@
         <table>
           <thead><tr>
             <th>順位</th><th>作業者</th><th class="num">ケース</th><th class="bar-cell"></th>
-            <th>最初</th><th>最後</th><th class="num">ケース/時</th>
+            <th class="num">平均タイム</th><th>最初</th><th>最後</th><th class="num">ケース/時</th>
           </tr></thead>
           <tbody id="rankBody"></tbody>
         </table>
@@ -147,7 +181,7 @@
       <h2>最新の記録（50件）</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>時刻</th><th>作業者</th><th>コンテナ</th><th>端末</th></tr></thead>
+          <thead><tr><th>時刻</th><th>作業者</th><th>コンテナ</th><th>品目</th><th>端末</th></tr></thead>
           <tbody id="recentBody"></tbody>
         </table>
       </div>
@@ -164,8 +198,8 @@
     </form>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>日付</th><th>時刻</th><th>作業者</th><th>端末</th></tr></thead>
-        <tbody id="lookupBody"><tr><td colspan="4" class="empty">コンテナ番号を入れて「検索」を押してください（新しい順に最大20件）</td></tr></tbody>
+        <thead><tr><th>日付</th><th>時刻</th><th>作業者</th><th>品目</th><th>端末</th></tr></thead>
+        <tbody id="lookupBody"><tr><td colspan="5" class="empty">コンテナ番号を入れて「検索」を押してください（新しい順に最大20件）</td></tr></tbody>
       </table>
     </div>
   </section>
@@ -187,11 +221,21 @@
 // ====== 設定 ======================================================
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbx3n7p5f1efbJdAP9n-h1xkLPK2cTUjf36nQZNvX2suCPaiv8Ae1-qRJPLJA6mahX7L/exec';
 const REFRESH_SECONDS = 30;
+// 品目の並び順（ここに無い品目は後ろに並ぶ）
+const CROP_ORDER = ['ちんげん菜', 'ほうれん草（つくっぱ）', 'ほうれん草（切りっぱ）', 'ほうれん草（流し）', 'ほうれん草', '長ネギ'];
+// 午前と午後の境目（この時刻より前の記録は午前）。午前＝7:00〜12:30、午後＝13:30〜 の間の昼休み
+const NOON_SPLIT = '13:00';
+// 平均タイムの計算で、これより長い間隔は休憩などとみなして除く（分）
+const BREAK_GAP_MINUTES = 30;
 // ================================================================
 
 const $ = (id) => document.getElementById(id);
 let workerChart = null, hourChart = null, timer = null;
 let lastRowCount = -1;
+let lastData = null;
+const ALL = '__all__';
+const KEY_PROJECT = 'harvest_dash_project';
+let selected = (() => { try { return localStorage.getItem(KEY_PROJECT) || ALL; } catch (e) { return ALL; } })();
 
 function todayStr() {
   const d = new Date();
@@ -261,39 +305,131 @@ function toSec(hms) {
   return h * 3600 + m * 60 + s;
 }
 
+// 秒 → 「3分05秒」
+function fmtDur(sec) {
+  if (sec == null || !isFinite(sec)) return '-';
+  sec = Math.round(sec);
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m ? m + '分' + String(s).padStart(2, '0') + '秒' : s + '秒';
+}
+
+function cropRank(c) {
+  const i = CROP_ORDER.indexOf(c);
+  return i < 0 ? CROP_ORDER.length : i;
+}
+
+// 記録を「プロジェクト（品目 × 午前/午後）」付きの形にする
+function toRecords(rows) {
+  const split = toSec(NOON_SPLIT + ':00');
+  return rows.map((r) => {
+    const sec = toSec(r[0]);
+    const crop = r[4] || '品目なし';
+    const half = sec < split ? 'AM' : 'PM';
+    return { t: r[0], sec, w: r[1], c: r[2], d: r[3], crop, half, project: crop + ' ' + half };
+  });
+}
+
+function projectLabel(key) {
+  if (key === ALL) return '全体';
+  const i = key.lastIndexOf(' ');
+  return key.slice(0, i) + (key.slice(i + 1) === 'AM' ? ' 午前' : ' 午後');
+}
+
+// 平均タイム用：作業者×プロジェクトごとに、続けてタッチした間隔（秒）を集める
+function intervalsByWorker(recs) {
+  const groups = new Map();
+  recs.forEach((r) => {
+    const k = r.w + '\u0000' + r.project;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r.sec);
+  });
+  const out = new Map(); // 作業者 → [間隔...]
+  groups.forEach((secs, k) => {
+    const w = k.split('\u0000')[0];
+    secs.sort((a, b) => a - b);
+    if (!out.has(w)) out.set(w, []);
+    for (let i = 1; i < secs.length; i++) {
+      const gap = secs[i] - secs[i - 1];
+      if (gap > 0 && gap <= BREAK_GAP_MINUTES * 60) out.get(w).push(gap);
+    }
+  });
+  return out;
+}
+
+function avgOf(list) {
+  return list && list.length ? list.reduce((a, b) => a + b, 0) / list.length : null;
+}
+
 function render(data) {
-  const rows = data.rows; // [時刻, 作業者, コンテナ, 端末]
+  lastData = data;
+  const all = toRecords(data.rows); // data.rows = [時刻, 作業者, コンテナ, 端末, 品目]
   const isToday = data.date === todayStr();
 
-  // ---- 集計 ----
+  // ---- プロジェクト一覧 ----
+  const byProject = new Map();
+  all.forEach((r) => {
+    if (!byProject.has(r.project)) byProject.set(r.project, { key: r.project, crop: r.crop, half: r.half, recs: [] });
+    byProject.get(r.project).recs.push(r);
+  });
+  const projects = [...byProject.values()].sort((a, b) =>
+    cropRank(a.crop) - cropRank(b.crop) || a.crop.localeCompare(b.crop, 'ja') || a.half.localeCompare(b.half));
+  if (selected !== ALL && !byProject.has(selected)) selected = ALL;
+
+  const chip = (key, count) =>
+    '<button type="button" class="chip' + (key === selected ? ' active' : '') + '" data-p="' + esc(key) + '">' +
+    esc(projectLabel(key)) + '<small>' + count + '</small></button>';
+  $('projChips').innerHTML = chip(ALL, all.length) + projects.map((p) => chip(p.key, p.recs.length)).join('');
+
+  const projRow = (key, recs) => {
+    const workers = new Set(recs.map((r) => r.w));
+    const gaps = [].concat(...intervalsByWorker(recs).values());
+    const times = recs.map((r) => r.t).sort();
+    return '<tr class="clickable' + (key === selected ? ' selected' : '') + '" data-p="' + esc(key) + '">' +
+      '<td>' + esc(projectLabel(key)) + '</td><td class="num"><b>' + recs.length + '</b></td>' +
+      '<td class="num">' + fmtDur(avgOf(gaps)) + '</td><td class="num">' + workers.size + '</td>' +
+      '<td>' + (times.length ? times[0].slice(0, 5) : '-') + '</td>' +
+      '<td>' + (times.length ? times[times.length - 1].slice(0, 5) : '-') + '</td></tr>';
+  };
+  $('projBody').innerHTML = projects.length
+    ? projects.map((p) => projRow(p.key, p.recs)).join('') + projRow(ALL, all)
+    : '<tr><td colspan="6" class="empty">この日の記録はまだありません</td></tr>';
+  $('gapNote').textContent = BREAK_GAP_MINUTES + '分より長い間隔は休憩とみなして除いています。';
+
+  // ---- ここから下は選んだプロジェクトの分だけ ----
+  const recs = selected === ALL ? all : byProject.get(selected).recs;
+  $('viewLabel').textContent = projectLabel(selected);
+
   const byWorker = new Map();
   const byDevice = new Map();
   const byHour = new Array(24).fill(0);
-  rows.forEach(([t, w, c, d]) => {
-    if (!byWorker.has(w)) byWorker.set(w, { name: w, count: 0, first: t, last: t });
-    const o = byWorker.get(w);
-    o.count++; if (t < o.first) o.first = t; if (t > o.last) o.last = t;
+  recs.forEach((r) => {
+    if (!byWorker.has(r.w)) byWorker.set(r.w, { name: r.w, count: 0, first: r.t, last: r.t });
+    const o = byWorker.get(r.w);
+    o.count++; if (r.t < o.first) o.first = r.t; if (r.t > o.last) o.last = r.t;
 
-    if (!byDevice.has(d)) byDevice.set(d, { count: 0, last: t });
-    const dv = byDevice.get(d);
-    dv.count++; if (t > dv.last) dv.last = t;
+    if (!byDevice.has(r.d)) byDevice.set(r.d, { count: 0, last: r.t });
+    const dv = byDevice.get(r.d);
+    dv.count++; if (r.t > dv.last) dv.last = r.t;
 
-    byHour[Number(t.slice(0, 2))]++;
+    byHour[Number(r.t.slice(0, 2))]++;
   });
+  const gapsByWorker = intervalsByWorker(recs);
   const ranking = [...byWorker.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ja'));
 
   // ---- 数値タイル ----
-  $('kTotal').innerHTML = rows.length + '<small>ケース</small>';
+  $('kTotal').innerHTML = recs.length + '<small>ケース</small>';
   $('kWorkers').innerHTML = byWorker.size + '<small>人</small>';
+  $('kAvg').textContent = fmtDur(avgOf([].concat(...gapsByWorker.values())));
   if (isToday) {
     const now = new Date();
     const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-    const hourCount = rows.filter((r) => nowSec - toSec(r[0]) <= 3600 && nowSec >= toSec(r[0])).length;
+    const hourCount = recs.filter((r) => nowSec - r.sec <= 3600 && nowSec >= r.sec).length;
     $('kHour').innerHTML = hourCount + '<small>ケース</small>';
   } else {
     $('kHour').textContent = '-';
   }
-  $('kLast').textContent = rows.length ? rows[rows.length - 1][0].slice(0, 5) : '-';
+  const lastT = recs.reduce((m, r) => (r.t > m ? r.t : m), '');
+  $('kLast').textContent = lastT ? lastT.slice(0, 5) : '-';
 
   // ---- グラフ（Chart.js が読み込めなかった場合はグラフだけ省略） ----
   if (window.Chart) {
@@ -308,17 +444,18 @@ function render(data) {
     const perHour = hours >= 0.25 ? (o.count / hours).toFixed(1) : '-';
     return '<tr><td>' + (i + 1) + '</td><td>' + esc(o.name) + '</td><td class="num"><b>' + o.count + '</b></td>' +
       '<td class="bar-cell"><div class="mini-bar" style="width:' + (o.count / max * 100) + '%"></div></td>' +
+      '<td class="num"><b>' + fmtDur(avgOf(gapsByWorker.get(o.name))) + '</b></td>' +
       '<td>' + o.first.slice(0, 5) + '</td><td>' + o.last.slice(0, 5) + '</td><td class="num">' + perHour + '</td></tr>';
-  }).join('') : '<tr><td colspan="7" class="empty">この日の記録はまだありません</td></tr>';
+  }).join('') : '<tr><td colspan="8" class="empty">この日の記録はまだありません</td></tr>';
 
   // ---- 最新の記録 ----
-  const newCount = lastRowCount >= 0 ? Math.max(0, rows.length - lastRowCount) : 0;
-  lastRowCount = rows.length;
-  const recent = rows.slice(-50).reverse();
+  const newCount = lastRowCount >= 0 ? Math.max(0, recs.length - lastRowCount) : 0;
+  lastRowCount = recs.length;
+  const recent = recs.slice(-50).reverse();
   $('recentBody').innerHTML = recent.length ? recent.map((r, i) =>
-    '<tr' + (i < newCount ? ' class="new"' : '') + '><td>' + r[0] + '</td><td>' + esc(r[1]) +
-    '</td><td>' + esc(r[2]) + '</td><td>端末' + esc(r[3]) + '</td></tr>'
-  ).join('') : '<tr><td colspan="4" class="empty">記録なし</td></tr>';
+    '<tr' + (i < newCount ? ' class="new"' : '') + '><td>' + r.t + '</td><td>' + esc(r.w) +
+    '</td><td>' + esc(r.c) + '</td><td>' + esc(r.crop) + '</td><td>端末' + esc(r.d) + '</td></tr>'
+  ).join('') : '<tr><td colspan="5" class="empty">記録なし</td></tr>';
 
   // ---- 端末別 ----
   const devices = [...byDevice.entries()].sort((a, b) => a[0].localeCompare(b[0]));
@@ -329,6 +466,18 @@ function render(data) {
     '<td>' + v.last.slice(0, 5) + '</td></tr>'
   ).join('') : '<tr><td colspan="4" class="empty">記録なし</td></tr>';
 }
+
+// プロジェクトを選ぶ（ボタンでも表の行でも）
+function selectProject(key) {
+  selected = key;
+  try { localStorage.setItem(KEY_PROJECT, key); } catch (e) {}
+  lastRowCount = -1;
+  if (lastData) render(lastData);
+}
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-p]');
+  if (el) selectProject(el.getAttribute('data-p'));
+});
 
 function baseOptions(indexAxis) {
   const grid = css('--grid'), text2 = css('--text-2');
@@ -432,8 +581,8 @@ $('lookupForm').addEventListener('submit', async (e) => {
     $('lookupState').textContent = 'No.' + container + '：' + res.rows.length + ' 件';
     $('lookupBody').innerHTML = res.rows.length ? res.rows.map((r) =>
       '<tr><td>' + esc(r[0].replace(/-/g, '/')) + (r[0] === res.today ? '（今日）' : '') + '</td><td>' + esc(r[1]) +
-      '</td><td><b>' + esc(r[2]) + '</b></td><td>端末' + esc(r[3]) + '</td></tr>'
-    ).join('') : '<tr><td colspan="4" class="empty">このコンテナの記録はありません</td></tr>';
+      '</td><td><b>' + esc(r[2]) + '</b></td><td>' + esc(r[4] || '-') + '</td><td>端末' + esc(r[3]) + '</td></tr>'
+    ).join('') : '<tr><td colspan="5" class="empty">このコンテナの記録はありません</td></tr>';
   } catch (err) {
     $('lookupState').className = 'state err';
     $('lookupState').textContent = '検索エラー：' + err.message;

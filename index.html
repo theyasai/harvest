@@ -204,8 +204,9 @@ const KEY_QUEUE = 'harvest_queue';
 const KEY_LOOKUP = 'harvest_lookup';
 const KEY_CROP = 'harvest_crop';
 
-// 品目リスト
-const CROPS = ['ちんげん菜', 'ほうれん草', '長ネギ'];
+// 品目リスト。ここを書き換えると、スマホの品目ボタンが変わる
+// （ダッシュボードは記録に入っている品目をそのまま集計するので、変更不要）
+const CROPS = ['ちんげん菜', 'ほうれん草（つくっぱ）', 'ほうれん草（切りっぱ）', 'ほうれん草（流し）', '長ネギ'];
 
 // localStorage（スマホの中にデータを保存する仕組み）を安全に使うための関数
 function load(key) {
@@ -220,7 +221,8 @@ function remove(key) {
 
 function getDevice() { return load(KEY_DEVICE); }
 function getKey() { return load(KEY_ACCESS); }
-function getCrop() { return load(KEY_CROP); }
+// 一覧にない品目（品目を分ける前の「ほうれん草」など）が残っていたら未設定として扱い、選び直してもらう
+function getCrop() { const c = load(KEY_CROP); return CROPS.includes(c) ? c : null; }
 function voiceOn() { return load(KEY_VOICE) !== 'off'; }
 function lookupOn() { return load(KEY_LOOKUP) === 'on'; }
 
@@ -332,9 +334,12 @@ function buildCropButtons() {
   CROPS.forEach((crop) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = crop;
+    // 「ほうれん草（つくっぱ）」はボタンの中で2行にする
+    b.textContent = crop.replace('（', '\n').replace('）', '');
     if (crop === current) b.className = 'active';
     b.style.fontSize = '14px';
+    b.style.whiteSpace = 'pre-line';
+    b.style.lineHeight = '1.3';
     b.onclick = () => {
       save(KEY_CROP, crop);
       buildCropButtons();

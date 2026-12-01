@@ -156,8 +156,6 @@
       合言葉：<b id="nowKey">未設定</b>
     </div>
 
-    <div class="section-title">この端末の番号（最初に1回だけ設定）</div>
-    <div class="devices" id="deviceButtons"></div>
 
     <div class="section-title">品目（収穫する野菜を選ぶ）</div>
     <div class="devices" id="cropButtons" style="grid-template-columns: repeat(3, 1fr);"></div>
@@ -307,26 +305,6 @@ function refreshStatus() {
   updatePending();
 }
 
-function buildDeviceButtons() {
-  const box = $('deviceButtons');
-  box.innerHTML = '';
-  const current = getDevice();
-  for (let i = 1; i <= DEVICE_COUNT; i++) {
-    const no = String(i).padStart(2, '0');
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = no;
-    if (no === current) b.className = 'active';
-    b.onclick = () => {
-      save(KEY_DEVICE, no);
-      buildDeviceButtons();
-      refreshStatus();
-      showHome();
-    };
-    box.appendChild(b);
-  }
-}
-
 function buildCropButtons() {
   const box = $('cropButtons');
   box.innerHTML = '';
@@ -351,7 +329,6 @@ function buildCropButtons() {
 }
 
 function showHome() {
-  buildDeviceButtons();
   buildCropButtons();
   const w = getWorker();
   // 合言葉か端末番号か品目がまだなら、設定を開いておく
@@ -359,7 +336,7 @@ function showHome() {
   if (!getKey()) {
     show('warn', '🔑', '合言葉が未設定です', '', '管理者から受け取った「設定用リンク」をこの端末で開くか、端末設定カードをタッチしてください。');
   } else if (!getDevice()) {
-    show('warn', '⚙️', '端末番号を設定してください', '', '下の「設定」の中のボタンから、この端末の番号を選んでください。');
+    show('warn', '⚙️', '端末番号を設定してください', '', '管理者から受け取った「設定用リンク」をこの端末で開いてください。');
   } else if (!getCrop()) {
     show('warn', '🥬', '品目を設定してください', '', '下の「設定」の中から収穫する野菜を選んでください。');
   } else if (lookupOn() && (!HAS_WEB_NFC || scanning)) {
@@ -414,8 +391,7 @@ function prepareRecord(value, time) {
   const device = getDevice();
   if (!device) {
     $('settings').open = true;
-    buildDeviceButtons();
-    show('ng', '⚙️', '端末番号が未設定です', 'No.' + container, '下のボタンで端末番号を選んでから、もう一度コンテナをタッチしてください。（まだ記録されていません）', '端末番号が未設定です');
+    show('ng', '⚙️', '端末番号が未設定です', 'No.' + container, '管理者から受け取った「設定用リンク」を開いてから、もう一度コンテナをタッチしてください。（まだ記録されていません）', '端末番号が未設定です');
     return null;
   }
 
@@ -774,7 +750,6 @@ $('modeLookup').onclick = () => selectMode(true);
   const handled = handleParams(params, 'page', touchTime);
   if (!handled) showHome();
   // 設定用リンクを開いたときなども、端末番号・品目のボタンを表示しておく
-  buildDeviceButtons();
   buildCropButtons();
   if (!getKey() || !getDevice() || !getCrop()) $('settings').open = true;
   refreshStatus();

@@ -24,7 +24,7 @@ const ACCESS_KEY = 'ここに合言葉';
 // 記録完了画面の「戻る」ボタンの行き先
 const BACK_URL = 'https://theyasai.github.io/harvest/';
 // 同じコンテナを何秒以内に再タッチしたら「二重タッチ」とみなして記録しないか
-const DOUBLE_TOUCH_SECONDS = 60;
+const DOUBLE_TOUCH_SECONDS = 300; // 5分
 // 重複チェックや本日件数の計算で見る直近の行数
 const RECENT_ROWS = 5000;
 // ================================================================

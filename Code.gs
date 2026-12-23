@@ -251,7 +251,8 @@ function data_(p) {
     date: date,
     updated: Utilities.formatDate(new Date(), TZ, 'yyyy/MM/dd HH:mm:ss'),
     rows: out, // [時刻, 作業者, コンテナID, 端末, 品目]
-    notes: notesForDay_(date, startMs) // [収穫時刻, 収穫者, コンテナID, 品目, 注意項目, 記録時刻, 確認端末]
+    notes: notesForDay_(date, startMs), // [収穫時刻, 収穫者, コンテナID, 品目, 注意項目, 記録時刻, 確認端末]
+    weighs: weighsForDay_(startMs, endMs) // [計量時刻, はかり, 作業者, コンテナID, 正味kg]
   });
 }
 
@@ -281,6 +282,38 @@ function notesForDay_(date, startMs) {
     ]);
   });
   out.sort(function (a, b) { return a[5] < b[5] ? 1 : a[5] > b[5] ? -1 : 0; }); // 新しく記録した順
+  return out;
+}
+
+// その日の計量（はかり用の別スクリプトが同じスプレッドシートの「計量記録」シートに書く）
+// 列：A 計量日時 / B はかり / C 作業者 / D コンテナ / E 正味(kg) / F 総重量(kg) / G 記録ID / H 受信日時 / I 備考
+// 電波が無いときの記録は後からまとめて届くので、受信日時がその日より前になったら読むのをやめる
+const WEIGH_SHEET_NAME = '計量記録';
+
+function weighsForDay_(startMs, endMs) {
+  const ss = SPREADSHEET_ID
+    ? SpreadsheetApp.openById(SPREADSHEET_ID)
+    : SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(WEIGH_SHEET_NAME);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const out = [];
+  eachRowFromBottom_(sh, 8, function (r) {
+    const at = r[0] instanceof Date ? r[0] : null;
+    const received = r[7] instanceof Date ? r[7] : at;
+    if (received && received.getTime() < startMs) return false;
+    if (!at || at.getTime() < startMs || at.getTime() >= endMs) return;
+    if (r[4] === '' || r[4] === null) return;
+    const net = Number(r[4]);
+    if (!isFinite(net)) return;
+    out.push([
+      Utilities.formatDate(at, TZ, 'HH:mm:ss'),
+      String(r[1] || '').trim(),
+      String(r[2] || '').trim(),
+      /^\d{1,4}$/.test(String(r[3]).trim()) ? pad_(r[3], 4) : String(r[3] || '').trim(),
+      Math.round(net * 100) / 100
+    ]);
+  });
+  out.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
   return out;
 }
 

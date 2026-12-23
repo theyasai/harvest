@@ -67,7 +67,8 @@
   .state { font-size: 13px; color: var(--muted); }
   .state.err { color: var(--ng); }
 
-  .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 16px; }
+  .sub { color: var(--muted); font-size: 12px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
   .chip {
     font: inherit; font-size: 14px; color: var(--text); background: var(--surface);
@@ -136,7 +137,7 @@
     <div class="table-wrap">
       <table>
         <thead><tr>
-          <th>プロジェクト</th><th class="num">ケース</th><th class="num">平均タイム</th>
+          <th>プロジェクト</th><th class="num">ケース</th><th class="num">重量</th><th class="num">平均タイム</th>
           <th class="num">人数</th><th class="num">注意</th><th>最初</th><th>最後</th>
         </tr></thead>
         <tbody id="projBody"></tbody>
@@ -152,6 +153,7 @@
 
   <section class="tiles">
     <div class="tile"><div class="label">合計ケース数</div><div class="value" id="kTotal">-</div></div>
+    <div class="tile"><div class="label" id="kKgLabel">合計重量（正味）</div><div class="value" id="kKg">-</div></div>
     <div class="tile"><div class="label">作業者数</div><div class="value" id="kWorkers">-</div></div>
     <div class="tile"><div class="label">平均タイム（全員）</div><div class="value" id="kAvg">-</div></div>
     <div class="tile"><div class="label">直近1時間</div><div class="value" id="kHour">-</div></div>
@@ -176,7 +178,7 @@
         <table>
           <thead><tr>
             <th>順位</th><th>作業者</th><th class="num">ケース</th><th class="bar-cell"></th>
-            <th class="num">平均タイム</th><th class="num">注意</th><th>最初</th><th>最後</th><th class="num">ケース/時</th>
+            <th class="num">重量</th><th class="num">kg/ケース</th><th class="num">平均タイム</th><th class="num">注意</th><th>最初</th><th>最後</th><th class="num">ケース/時</th>
           </tr></thead>
           <tbody id="rankBody"></tbody>
         </table>
@@ -186,11 +188,23 @@
       <h2>最新の記録（50件）</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>時刻</th><th>作業者</th><th>コンテナ</th><th>品目</th><th>端末</th></tr></thead>
+          <thead><tr><th>時刻</th><th>作業者</th><th>コンテナ</th><th>品目</th><th class="num">正味</th><th>端末</th></tr></thead>
           <tbody id="recentBody"></tbody>
         </table>
       </div>
     </div>
+  </section>
+
+  <section class="panel" style="margin-bottom:16px">
+    <h2>⚖️ 計量（はかりの記録）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>計量</th><th>はかり</th><th>作業者</th><th>コンテナ</th><th class="num">正味</th><th>収穫記録（スマホ）</th></tr></thead>
+        <tbody id="weighBody"></tbody>
+      </table>
+    </div>
+    <div class="note">はかりの「計量記録」シートの分です。コンテナ番号で収穫記録と結び付け、品目と午前／午後はスマホの収穫記録に合わせています。
+      スマホの記録が無いコンテナは「<span id="scaleCropLabel"></span>」として、計量した時刻と人でケース数にも数えています。</div>
   </section>
 
   <section class="panel" style="margin-bottom:16px">
@@ -252,6 +266,8 @@ const CROP_ORDER = ['ちんげん菜', 'ほうれん草（つくっぱ）', 'ほ
 const NOON_SPLIT = '13:00';
 // 平均タイムの計算で、これより長い間隔は休憩などとみなして除く（分）
 const BREAK_GAP_MINUTES = 30;
+// はかりで量ったのに、スマホの収穫記録が無いコンテナの品目名（ほうれん草ははかりだけで記録するため）
+const SCALE_CROP = 'ほうれん草（はかり）';
 // ================================================================
 
 const $ = (id) => document.getElementById(id);
@@ -354,6 +370,50 @@ function toRecords(rows) {
   });
 }
 
+// 計量を収穫記録に結び付ける。
+// 同じコンテナで、計量より前にある一番新しい（まだ結び付いていない）収穫記録に重さを付ける。
+// 収穫記録が無い計量は、はかりだけで記録したケースとして記録の一覧に足す。
+function attachWeighs(recs, weighs) {
+  const split = toSec(NOON_SPLIT + ':00');
+  const byContainer = new Map();
+  recs.forEach((r) => {
+    if (!byContainer.has(r.c)) byContainer.set(r.c, []);
+    byContainer.get(r.c).push(r);
+  });
+  const extra = [];
+  const list = (weighs || []).map((x) => {
+    const sec = toSec(x[0]);
+    const w = { t: x[0], sec, scale: x[1], w: x[2], c: x[3], kg: Number(x[4]) };
+    const cands = (byContainer.get(w.c) || []).filter((r) => r.sec <= sec && r.kg == null);
+    const r = cands.length ? cands.reduce((a, b) => (b.sec > a.sec ? b : a)) : null;
+    if (r) {
+      r.kg = w.kg; r.weighedBy = w.w;
+      w.rec = r; w.project = r.project;
+    } else {
+      const half = sec < split ? 'AM' : 'PM';
+      const rec = { t: w.t, sec, w: w.w, c: w.c, d: 'はかり' + w.scale, crop: SCALE_CROP, half,
+        project: SCALE_CROP + ' ' + half, kg: w.kg, scaleOnly: true };
+      extra.push(rec);
+      w.project = rec.project;
+    }
+    return w;
+  });
+  recs.push(...extra);
+  recs.sort((a, b) => a.sec - b.sec);
+  return list;
+}
+
+function deviceLabel(d) {
+  return /^\d+$/.test(d) ? '端末' + d : d;
+}
+
+function sumKg(recs) {
+  return recs.reduce((t, r) => t + (r.kg != null ? r.kg : 0), 0);
+}
+function fmtKg(v) {
+  return v == null ? '-' : v.toFixed(1) + 'kg';
+}
+
 // 注意を、収穫したときのプロジェクト付きの形にする
 function toNotes(notes) {
   const split = toSec(NOON_SPLIT + ':00');
@@ -405,6 +465,7 @@ function avgOf(list) {
 function render(data) {
   lastData = data;
   const all = toRecords(data.rows); // data.rows = [時刻, 作業者, コンテナ, 端末, 品目]
+  const allWeighs = attachWeighs(all, data.weighs); // 重さを付け、はかりだけの分を all に足す
   const allNotes = toNotes(data.notes);
   const isToday = data.date === todayStr();
 
@@ -430,6 +491,7 @@ function render(data) {
     const times = recs.map((r) => r.t).sort();
     return '<tr class="clickable' + (key === selected ? ' selected' : '') + '" data-p="' + esc(key) + '">' +
       '<td>' + esc(projectLabel(key)) + '</td><td class="num"><b>' + recs.length + '</b></td>' +
+      '<td class="num">' + (recs.some((r) => r.kg != null) ? fmtKg(sumKg(recs)) : '-') + '</td>' +
       '<td class="num">' + fmtDur(avgOf(gaps)) + '</td><td class="num">' + workers.size + '</td>' +
       '<td class="num">' + (nNotes ? '<span class="warn-num">' + nNotes + '</span>' : '0') + '</td>' +
       '<td>' + (times.length ? times[0].slice(0, 5) : '-') + '</td>' +
@@ -437,22 +499,24 @@ function render(data) {
   };
   $('projBody').innerHTML = projects.length
     ? projects.map((p) => projRow(p.key, p.recs)).join('') + projRow(ALL, all)
-    : '<tr><td colspan="7" class="empty">この日の記録はまだありません</td></tr>';
+    : '<tr><td colspan="8" class="empty">この日の記録はまだありません</td></tr>';
   $('gapNote').textContent = BREAK_GAP_MINUTES + '分より長い間隔は休憩とみなして除いています。';
 
   // ---- ここから下は選んだプロジェクトの分だけ ----
   const recs = selected === ALL ? all : byProject.get(selected).recs;
   const notes = selected === ALL ? allNotes : allNotes.filter((n) => n.project === selected);
   const notesByWorker = countBy(notes, (n) => n.w);
+  const weighs = selected === ALL ? allWeighs : allWeighs.filter((w) => w.project === selected);
   $('viewLabel').textContent = projectLabel(selected);
 
   const byWorker = new Map();
   const byDevice = new Map();
   const byHour = new Array(24).fill(0);
   recs.forEach((r) => {
-    if (!byWorker.has(r.w)) byWorker.set(r.w, { name: r.w, count: 0, first: r.t, last: r.t });
+    if (!byWorker.has(r.w)) byWorker.set(r.w, { name: r.w, count: 0, first: r.t, last: r.t, kg: 0, kgN: 0 });
     const o = byWorker.get(r.w);
     o.count++; if (r.t < o.first) o.first = r.t; if (r.t > o.last) o.last = r.t;
+    if (r.kg != null) { o.kg += r.kg; o.kgN++; }
 
     if (!byDevice.has(r.d)) byDevice.set(r.d, { count: 0, last: r.t });
     const dv = byDevice.get(r.d);
@@ -466,6 +530,9 @@ function render(data) {
   // ---- 数値タイル ----
   $('kTotal').innerHTML = recs.length + '<small>ケース</small>';
   $('kWorkers').innerHTML = byWorker.size + '<small>人</small>';
+  const nWeighed = recs.filter((r) => r.kg != null).length;
+  $('kKg').innerHTML = nWeighed ? sumKg(recs).toFixed(1) + '<small>kg</small>' : '-';
+  $('kKgLabel').textContent = '合計重量（正味' + (nWeighed ? '・' + nWeighed + 'ケース' : '') + '）';
   $('kAvg').textContent = fmtDur(avgOf([].concat(...gapsByWorker.values())));
   if (isToday) {
     const now = new Date();
@@ -491,10 +558,12 @@ function render(data) {
     const perHour = hours >= 0.25 ? (o.count / hours).toFixed(1) : '-';
     return '<tr><td>' + (i + 1) + '</td><td>' + esc(o.name) + '</td><td class="num"><b>' + o.count + '</b></td>' +
       '<td class="bar-cell"><div class="mini-bar" style="width:' + (o.count / max * 100) + '%"></div></td>' +
+      '<td class="num">' + (o.kgN ? '<b>' + fmtKg(o.kg) + '</b>' : '-') + '</td>' +
+      '<td class="num">' + (o.kgN ? fmtKg(o.kg / o.kgN) : '-') + '</td>' +
       '<td class="num"><b>' + fmtDur(avgOf(gapsByWorker.get(o.name))) + '</b></td>' +
       '<td class="num">' + (notesByWorker.get(o.name) ? '<span class="warn-num">' + notesByWorker.get(o.name) + '</span>' : '0') + '</td>' +
       '<td>' + o.first.slice(0, 5) + '</td><td>' + o.last.slice(0, 5) + '</td><td class="num">' + perHour + '</td></tr>';
-  }).join('') : '<tr><td colspan="9" class="empty">この日の記録はまだありません</td></tr>';
+  }).join('') : '<tr><td colspan="11" class="empty">この日の記録はまだありません</td></tr>';
 
   // ---- 最新の記録 ----
   const newCount = lastRowCount >= 0 ? Math.max(0, recs.length - lastRowCount) : 0;
@@ -502,8 +571,22 @@ function render(data) {
   const recent = recs.slice(-50).reverse();
   $('recentBody').innerHTML = recent.length ? recent.map((r, i) =>
     '<tr' + (i < newCount ? ' class="new"' : '') + '><td>' + r.t + '</td><td>' + esc(r.w) +
-    '</td><td>' + esc(r.c) + '</td><td>' + esc(r.crop) + '</td><td>端末' + esc(r.d) + '</td></tr>'
-  ).join('') : '<tr><td colspan="5" class="empty">記録なし</td></tr>';
+    '</td><td>' + esc(r.c) + '</td><td>' + esc(r.crop) + '</td><td class="num">' + (r.kg != null ? fmtKg(r.kg) : '') +
+    '</td><td>' + esc(deviceLabel(r.d)) + '</td></tr>'
+  ).join('') : '<tr><td colspan="6" class="empty">記録なし</td></tr>';
+
+  // ---- 計量 ----
+  $('scaleCropLabel').textContent = SCALE_CROP;
+  $('weighBody').innerHTML = weighs.length ? weighs.slice().reverse().slice(0, 100).map((w) => {
+    let link;
+    if (!w.rec) link = '<span class="sub">スマホの記録なし</span>';
+    else {
+      link = w.rec.t.slice(0, 5) + ' ' + esc(w.rec.w) + ' ／ ' + esc(w.rec.crop);
+      if (w.rec.w !== w.w) link += ' <span class="warn-num">（計量した人と違う）</span>';
+    }
+    return '<tr><td>' + w.t.slice(0, 5) + '</td><td>はかり' + esc(w.scale) + '</td><td>' + esc(w.w) + '</td><td>' + esc(w.c) +
+      '</td><td class="num"><b>' + fmtKg(w.kg) + '</b></td><td class="wrap">' + link + '</td></tr>';
+  }).join('') : '<tr><td colspan="6" class="empty">計量の記録はありません</td></tr>';
 
   // ---- 注意 ----
   const byItem = [...countBy(notes, (n) => n.item).entries()].sort((a, b) => b[1] - a[1]);
@@ -527,7 +610,7 @@ function render(data) {
   const devices = [...byDevice.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   const dmax = devices.reduce((m, [, v]) => Math.max(m, v.count), 1);
   $('deviceBody').innerHTML = devices.length ? devices.map(([d, v]) =>
-    '<tr><td>端末' + esc(d) + '</td><td class="num"><b>' + v.count + '</b></td>' +
+    '<tr><td>' + esc(deviceLabel(d)) + '</td><td class="num"><b>' + v.count + '</b></td>' +
     '<td class="bar-cell"><div class="mini-bar" style="width:' + (v.count / dmax * 100) + '%"></div></td>' +
     '<td>' + v.last.slice(0, 5) + '</td></tr>'
   ).join('') : '<tr><td colspan="4" class="empty">記録なし</td></tr>';
